@@ -1,0 +1,123 @@
+name: Build signed APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_label:
+        description: "APK 显示名称（留空使用默认：地图工具）"
+        required: false
+        default: ""
+        type: string
+  push:
+    branches: [ main ]
+    paths:
+      - 'app/**'
+      - 'motion/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      APP_LABEL: ${{ inputs.app_label }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and build-tools
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-37" "build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ]; then echo "KEYSTORE_BASE64 secret is missing" >&2; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/signing"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/signing/release.p12"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/signing/release.p12" >> "$GITHUB_ENV"
+
+      - name: Build release APKs
+        run: |
+          set -euo pipefail
+          ARGS=(--no-daemon assembleRelease)
+          if [ -n "${APP_LABEL:-}" ]; then ARGS+=("-PdwAppLabel=$APP_LABEL"); fi
+          ./gradlew "${ARGS[@]}"
+
+      - name: Sign APKs
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/37.0.0"
+          APP_VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          MOTION_VER=$(grep -oP 'versionName = "\K[^"]+' motion/build.gradle.kts)
+          mkdir -p dist
+          sign_apk() {
+            local unsigned="$1" out="$2"
+            local aligned="$RUNNER_TEMP/$(basename "$out").aligned.apk"
+            "$BT/zipalign" -f -p 4 "$unsigned" "$aligned"
+            "$BT/apksigner" sign --ks "$KEYSTORE_FILE" --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out "$out" "$aligned"
+            echo "== $out =="
+            "$BT/apksigner" verify --print-certs "$out" | grep -E "Verified using|Signer #1 certificate (DN|SHA-256 digest)"
+          }
+          sign_apk app/build/outputs/apk/release/app-release-unsigned.apk "dist/dw-$APP_VER-arm64.apk"
+          sign_apk motion/build/outputs/apk/release/motion-release-unsigned.apk "dist/dw-motion-$MOTION_VER.apk"
+          sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
+
+      - name: Compare certificate with upstream release
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/37.0.0"
+          curl -fsSL -o "$RUNNER_TEMP/upstream.apk" \
+            "https://github.com/languang666/geoshift/releases/download/v3.12.0/Geoshift-3.12.0.apk"
+          {
+            echo "### 证书对比"
+            echo ""
+            echo "| APK | 签名证书 SHA-256 |"
+            echo "| --- | --- |"
+            up=$("$BT/apksigner" verify --print-certs "$RUNNER_TEMP/upstream.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+            own=$("$BT/apksigner" verify --print-certs dist/dw-*-arm64.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+            echo "| 原版 Geoshift-3.12.0.apk | \`$up\` |"
+            echo "| 本次编译 dw-*-arm64.apk | \`$own\` |"
+            if [ -n "$up" ] && [ "$up" = "$own" ]; then echo ""; echo "**:x: 证书相同**"; else echo ""; echo "**:white_check_mark: 证书不同**"; fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload signed APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: dw-release-apks
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

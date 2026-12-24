@@ -2,13 +2,16 @@ plugins {
     id("com.android.application")
 }
 
+val dwAppLabel = (project.findProperty("dwAppLabel") as String?)?.takeIf { it.isNotBlank() } ?: "地图工具"
+
 android {
-    namespace = "app.geoshift.motion"
+    namespace = "com.dw.app.motion"
     compileSdk = 37
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
-        applicationId = "app.geoshift.motion"
+        applicationId = "com.dw.app.motion"
+        manifestPlaceholders["motionLabel"] = "$dwAppLabel 运动模块"
         minSdk = 26
         targetSdk = 35
         versionCode = 8

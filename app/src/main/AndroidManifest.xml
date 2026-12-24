@@ -33,7 +33,7 @@
 
     <application
         android:name=".App"
-        android:label="Geoshift"
+        android:label="${appLabel}"
         android:description="@string/module_description"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"

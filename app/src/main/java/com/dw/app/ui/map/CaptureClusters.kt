@@ -1,0 +1,41 @@
+package com.dw.app.ui.map
+
+import com.dw.app.data.EnvironmentRecord
+import kotlin.math.*
+
+internal data class CaptureMarker(val record: EnvironmentRecord, val count: Int = 1)
+
+/** Web Mercator grid with a stable representative at each integer zoom. Selected points stay actionable. */
+internal fun captureMarkers(records: List<EnvironmentRecord>, selected: Set<String>, zoom: Int): List<CaptureMarker> {
+    if (records.size < 40 || (zoom >= 18 && records.size < 200)) return records.map { CaptureMarker(it) }
+    val cell = when {
+        zoom >= 18 -> 8.0
+        records.size >= 1500 -> 64.0
+        else -> 48.0
+    }
+    val scale = 256.0 * 2.0.pow(zoom.coerceIn(0, 20)) / cell
+    val markers = mutableListOf<CaptureMarker>()
+    val bins = HashMap<Pair<Int, Int>, Int>()
+    for (record in records) {
+        if (record.id in selected) continue
+        val p = record.position
+        val x = ((p.lon + 180) / 360 * scale).toInt()
+        val y = ((1 - asinh(tan(Math.toRadians(p.lat.coerceIn(-85.05, 85.05)))) / PI) / 2 * scale).toInt()
+        val index = bins.getOrPut(x to y) { markers.size }
+        if (index == markers.size) markers.add(CaptureMarker(record))
+        else markers[index] = markers[index].copy(count = markers[index].count + 1)
+    }
+    records.filter { it.id in selected }.forEach { markers.add(CaptureMarker(it)) }
+    return markers
+}
+
+/** Padded bounds from all four projected corners, including rotated views across ±180°. */
+internal fun inView(records: List<EnvironmentRecord>, center: com.dw.app.core.LatLon,
+                    corners: List<com.dw.app.core.LatLon>, zoom: Int): List<EnvironmentRecord> {
+    if (records.size < 40 || zoom < 5 || corners.size != 4) return records
+    fun offset(lon: Double) = abs((lon - center.lon + 540.0) % 360.0 - 180.0)
+    val dx = corners.maxOf { offset(it.lon) } * 1.4
+    val dy = corners.maxOf { abs(it.lat - center.lat) } * 1.4
+    if (!dx.isFinite() || !dy.isFinite() || dx <= 0 || dy <= 0) return records
+    return records.filter { abs(it.position.lat - center.lat) <= dy && offset(it.position.lon) <= dx }
+}

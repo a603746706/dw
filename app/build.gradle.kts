@@ -4,14 +4,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val dwAppLabel = (project.findProperty("dwAppLabel") as String?)?.takeIf { it.isNotBlank() } ?: "地图工具"
+
 android {
-    namespace = "app.geoshift"
+    namespace = "com.dw.app"
     compileSdk = 37
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
-        applicationId = "app.geoshift"
-        testInstrumentationRunner = "app.geoshift.data.StoreChecks"
+        applicationId = "com.dw.app"
+        manifestPlaceholders["appLabel"] = dwAppLabel
+        testInstrumentationRunner = "com.dw.app.data.StoreChecks"
         minSdk = 26
         targetSdk = 35
         versionCode = 116
