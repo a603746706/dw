@@ -99,6 +99,15 @@ jobs:
           sign_apk motion/build/outputs/apk/release/motion-release-unsigned.apk "dist/dw-motion-$MOTION_VER.apk"
           sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
 
+      - name: Verify APK identity
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/37.0.0"
+          for f in dist/dw-*.apk; do
+            echo "== $f =="
+            "$BT/aapt2" dump badging "$f" | grep -E "^package:|^application-label" | head -6
+          done
+
       - name: Compare certificate with upstream release
         continue-on-error: true
         run: |
@@ -111,8 +120,8 @@ jobs:
             echo ""
             echo "| APK | 签名证书 SHA-256 |"
             echo "| --- | --- |"
-            up=$("$BT/apksigner" verify --print-certs "$RUNNER_TEMP/upstream.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
-            own=$("$BT/apksigner" verify --print-certs dist/dw-*-arm64.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+            up=$("$BT/apksigner" verify --print-certs "$RUNNER_TEMP/upstream.apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | head -1)
+            own=$("$BT/apksigner" verify --print-certs dist/dw-*-arm64.apk | sed -n 's/^.*certificate SHA-256 digest: //p' | head -1)
             echo "| 原版 Geoshift-3.12.0.apk | \`$up\` |"
             echo "| 本次编译 dw-*-arm64.apk | \`$own\` |"
             if [ -n "$up" ] && [ "$up" = "$own" ]; then echo ""; echo "**:x: 证书相同**"; else echo ""; echo "**:white_check_mark: 证书不同**"; fi
