@@ -93,7 +93,7 @@ jobs:
             "$BT/apksigner" sign --ks "$KEYSTORE_FILE" --ks-key-alias "$KEY_ALIAS" \
               --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out "$out" "$aligned"
             echo "== $out =="
-            "$BT/apksigner" verify --print-certs "$out" | grep -E "Verified using|Signer #1 certificate (DN|SHA-256 digest)"
+            "$BT/apksigner" verify --print-certs "$out"
           }
           sign_apk app/build/outputs/apk/release/app-release-unsigned.apk "dist/dw-$APP_VER-arm64.apk"
           sign_apk motion/build/outputs/apk/release/motion-release-unsigned.apk "dist/dw-motion-$MOTION_VER.apk"
